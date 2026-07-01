@@ -1,0 +1,42 @@
+# =============================================================================
+# Continuous Integration: prove the compressor still works on every push.
+# -----------------------------------------------------------------------------
+# This is the cheapest, most honest CI a first-year project can have: it
+# compiles the C++ tools and checks that compressing then decompressing a file
+# gives back exactly the original. If that ever breaks, the build goes red.
+#
+# (Building and pushing the Docker image to ECR can be added later; this
+# workflow deliberately stays simple and explainable.)
+# =============================================================================
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  round-trip-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Compile the C++ tools
+        run: |
+          g++ -std=c++20 -O2 -o hencode \
+              hencode.cpp node.cpp code.cpp huffman.cpp io.cpp
+          g++ -std=c++20 -O2 -o hdecode \
+              hdecode.cpp node.cpp code.cpp huffman.cpp io.cpp
+
+      - name: Compress then decompress, and compare to the original
+        run: |
+          ./hencode -i samples/big_test.txt -o /tmp/out.huf -s
+          ./hdecode -i /tmp/out.huf -o /tmp/recovered.txt
+          if diff -q samples/big_test.txt /tmp/recovered.txt; then
+            echo "Round trip succeeded: output matches the original."
+          else
+            echo "Round trip FAILED: output differs from the original."
+            exit 1
+          fi

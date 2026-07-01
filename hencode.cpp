@@ -102,7 +102,7 @@ int main(int argc, char *argv[]) {
 
     // ---- Step 5: Construct header ----
     uint16_t uniqueSymbols = countUniqueSymbols(histogram);
-    Header header;
+    Header header{};   // zero-init so the struct's padding bytes aren't written to the file
     header.signature = MAGIC;
     header.tree_size = (3 * uniqueSymbols) - 1;
     header.file_size = fileSize;

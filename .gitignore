@@ -1,4 +1,4 @@
- # CLion / JetBrains
+# CLion / JetBrains
 .idea/
 cmake-build-*/
 
@@ -13,8 +13,21 @@ Makefile
 *.o
 *.obj
 *.exe
-*.out
 *.a
+hencode
+hdecode
+
+# Compressed test output
+*.huf
+
+# Python
+__pycache__/
+*.pyc
+.venv/
 
 # macOS
 .DS_Store
+
+# Local env / secrets
+.env
+*.pem

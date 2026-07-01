@@ -44,8 +44,13 @@ int main(int argc, char *argv[]) {
     }
 
     // ---- Step 1: Read and verify header ----
+    // Input may be any uploaded file, so validate as we go.
     Header header;
-    fread(&header, sizeof(Header), 1, infile);
+    if (fread(&header, sizeof(Header), 1, infile) != 1) {
+        std::cerr << "Error: file is too small to contain a valid header.\n";
+        if (infile != stdin) fclose(infile);
+        return 1;
+    }
 
     if (header.signature != MAGIC) {
         std::cerr << "Error: invalid file. Magic number does not match (expected 0xDEADEAEF).\n";
@@ -53,12 +58,33 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    // tree_size comes from the file, so reject implausible values before allocating.
+    if (header.tree_size == 0 || header.tree_size > MAX_TREE_SIZE) {
+        std::cerr << "Error: invalid tree size in header.\n";
+        if (infile != stdin) fclose(infile);
+        return 1;
+    }
+
     // ---- Step 2: Read tree dump and reconstruct the Huffman tree ----
     uint8_t *treeDump = new uint8_t[header.tree_size];
-    fread(treeDump, 1, header.tree_size, infile);
+    if (fread(treeDump, 1, header.tree_size, infile) != header.tree_size) {
+        std::cerr << "Error: truncated tree dump.\n";
+        delete[] treeDump;
+        if (infile != stdin) fclose(infile);
+        return 1;
+    }
 
     Node *root = HuffmanCoding::rebuildTree(treeDump, header.tree_size);
     delete[] treeDump;
+
+    // rebuildTree returns nullptr on a malformed dump; a single leaf (no
+    // interior nodes) also can't be decoded by the walk below.
+    if (root == nullptr || root->isLeaf()) {
+        std::cerr << "Error: malformed Huffman tree.\n";
+        delete root;
+        if (infile != stdin) fclose(infile);
+        return 1;
+    }
 
     // Open output file (default: stdout)
     FILE *outfile = stdout;
@@ -87,6 +113,12 @@ int main(int argc, char *argv[]) {
             current = current->right;
         }
 
+        // if a malformed tree let us walk off the end, stop instead of dereferencing null
+        if (current == nullptr) {
+            std::cerr << "Error: corrupt compressed data.\n";
+            break;
+        }
+
         if (current->isLeaf()) {
             fwrite(&current->symbol, 1, 1, outfile);
             decoded++;
@@ -111,7 +143,9 @@ int main(int argc, char *argv[]) {
 
     // ---- Print statistics if requested ----
     if (showStats) {
-        double saving = 100.0 * (1.0 - (double)compressedSize / (double)header.file_size);
+        double saving = header.file_size
+            ? 100.0 * (1.0 - (double)compressedSize / (double)header.file_size)
+            : 0.0;
         std::cerr << "Compressed file size:   " << compressedSize << " bytes\n";
         std::cerr << "Decompressed file size: " << header.file_size << " bytes\n";
         std::cerr << "Space saving:           " << saving << "%\n";
