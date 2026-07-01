@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Huffman — Job History</title>
+<style>
+  :root {
+    --ink: #1a1d21; --paper: #f7f5f0; --line: #d9d4c8;
+    --accent: #b0532e; --cool: #2f5d62; --muted: #6b6b63;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+    background: var(--paper); color: var(--ink); line-height: 1.5;
+    padding: 2rem 1.25rem 4rem; max-width: 980px; margin: 0 auto;
+  }
+  header { border-bottom: 2px solid var(--ink); padding-bottom: 1rem; margin-bottom: 1.5rem;
+           display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  h1 { font-size: 1.4rem; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 0.82rem; margin-top: 0.35rem; }
+  .bar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+  button, a.btn {
+    font-family: inherit; font-size: 0.82rem; font-weight: 600; padding: 0.5rem 0.9rem;
+    border: 1px solid var(--ink); background: var(--ink); color: var(--paper);
+    cursor: pointer; text-decoration: none; display: inline-block; border-radius: 3px;
+  }
+  button.ghost, a.ghost { background: transparent; color: var(--ink); }
+  button:hover, a.btn:hover { opacity: 0.85; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 0.8rem; }
+  th, td { text-align: left; padding: 0.55rem 0.7rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { background: #faf8f3; color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:last-child td { border-bottom: none; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .op { font-weight: 700; }
+  .op.compress { color: var(--cool); }
+  .op.decompress { color: var(--accent); }
+  .save.pos { color: var(--cool); }
+  .save.neg { color: var(--accent); }
+  a.dl { font-size: 0.78rem; padding: 0.3rem 0.7rem; }
+  .muted { color: var(--muted); }
+  .note { font-size: 0.75rem; color: var(--muted); margin-top: 1rem; }
+  .empty { padding: 2rem; text-align: center; color: var(--muted); }
+  .err { color: var(--accent); font-size: 0.85rem; margin: 1rem 0; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Job History</h1>
+      <p class="sub">Every compress / decompress job, newest first. Operator view.</p>
+    </div>
+    <div class="bar">
+      <button id="refresh">Refresh</button>
+      <a class="ghost btn" href="/">&larr; Back to app</a>
+    </div>
+  </header>
+
+  <div id="err" class="err" style="display:none"></div>
+
+  <table id="tbl">
+    <thead>
+      <tr>
+        <th>When (local)</th><th>Operation</th>
+        <th class="num">Input</th><th class="num">Output</th><th class="num">Saving</th>
+        <th>Result</th>
+      </tr>
+    </thead>
+    <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+  </table>
+
+  <p class="note">Results are stored in S3 and auto-deleted after 7 days — downloads for older jobs will fail once the file has expired.</p>
+
+<script>
+  const rows = document.getElementById('rows');
+  const errEl = document.getElementById('err');
+
+  function fmtBytes(n) { return Number(n).toLocaleString() + ' B'; }
+  function fmtWhen(iso) {
+    if (!iso) return '—';
+    try { return new Date(iso).toLocaleString(); } catch (e) { return iso; }
+  }
+
+  async function load() {
+    errEl.style.display = 'none';
+    rows.innerHTML = '<tr><td colspan="6" class="empty">Loading…</td></tr>';
+    try {
+      // Credentials are the Basic-auth ones the browser cached when this page loaded.
+      const res = await fetch('/history?limit=100', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('Could not load history (HTTP ' + res.status + ')');
+      const data = await res.json();
+      render(data.jobs || []);
+    } catch (e) {
+      rows.innerHTML = '';
+      errEl.textContent = e.message; errEl.style.display = 'block';
+    }
+  }
+
+  function render(jobs) {
+    if (!jobs.length) {
+      rows.innerHTML = '<tr><td colspan="6" class="empty">No jobs yet.</td></tr>';
+      return;
+    }
+    rows.innerHTML = jobs.map(j => {
+      const ratio = parseFloat(j.ratio_pct);
+      const saveCls = ratio >= 0 ? 'pos' : 'neg';
+      const saveTxt = (ratio >= 0 ? '' : '+') + (-ratio).toFixed(1) + '%';
+      // ratio>=0 means smaller; show "x% smaller". Negative ratio = grew.
+      const saveLabel = ratio >= 0 ? ratio.toFixed(1) + '% smaller' : Math.abs(ratio).toFixed(1) + '% larger';
+      return `<tr>
+        <td>${fmtWhen(j.created_at)}</td>
+        <td><span class="op ${j.operation}">${j.operation}</span></td>
+        <td class="num">${fmtBytes(j.input_bytes)}</td>
+        <td class="num">${fmtBytes(j.output_bytes)}</td>
+        <td class="num save ${saveCls}">${saveLabel}</td>
+        <td><a class="btn dl" href="/result/${j.job_id}">Download</a></td>
+      </tr>`;
+    }).join('');
+  }
+
+  document.getElementById('refresh').addEventListener('click', load);
+  load();
+</script>
+</body>
+</html>

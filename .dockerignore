@@ -1,0 +1,10 @@
+# Keep the Docker build context small and clean.
+samples/
+k8s/
+*.md
+.git/
+.gitignore
+build/
+__pycache__/
+*.pyc
+.DS_Store

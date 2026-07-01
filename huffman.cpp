@@ -55,21 +55,36 @@ void HuffmanCoding::buildCodesHelper(Node *node, Code &c, Code table[ALPHABET]) 
 
 // Rebuild the Huffman tree from its post-order dump.
 // Format: 'L' followed by symbol byte = leaf, 'I' = interior node.
+// The dump can be untrusted input, so validate each step and return nullptr
+// (after freeing what was built) on anything malformed.
 Node *HuffmanCoding::rebuildTree(uint8_t *treeDump, uint16_t nbytes) {
     std::stack<Node *> stk;
 
+    // free any partial subtrees left on the stack, then bail
+    auto fail = [&stk]() -> Node * {
+        while (!stk.empty()) { delete stk.top(); stk.pop(); }
+        return nullptr;
+    };
+
     for (uint16_t i = 0; i < nbytes; i++) {
         if (treeDump[i] == 'L') {
-            // Next byte is the symbol
+            // A leaf marker must be followed by its symbol byte.
+            if (i + 1 >= nbytes) return fail();
             i++;
             stk.push(new Node(treeDump[i], 0));
         } else if (treeDump[i] == 'I') {
-            // Pop right first, then left (order matters!)
+            // An interior marker needs two subtrees already on the stack.
+            if (stk.size() < 2) return fail();
             Node *right = stk.top(); stk.pop();
             Node *left  = stk.top(); stk.pop();
             stk.push(node_join(left, right));
+        } else {
+            // Any other byte means the dump is corrupt.
+            return fail();
         }
     }
 
-    return stk.top(); // Root of the reconstructed tree
+    // A well-formed dump collapses to exactly one node: the root.
+    if (stk.size() != 1) return fail();
+    return stk.top();
 }

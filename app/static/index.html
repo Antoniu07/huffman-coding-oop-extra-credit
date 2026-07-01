@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Huffman Compression Service</title>
+<style>
+  :root {
+    --ink: #1a1d21;
+    --paper: #f7f5f0;
+    --line: #d9d4c8;
+    --accent: #b0532e;   /* warm terracotta — the "compressed" colour */
+    --cool: #2f5d62;     /* deep teal — the "original" colour */
+    --muted: #6b6b63;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.5;
+    padding: 2rem 1.25rem 4rem;
+    max-width: 760px;
+    margin: 0 auto;
+  }
+  header { border-bottom: 2px solid var(--ink); padding-bottom: 1rem; margin-bottom: 2rem; }
+  h1 { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 0.82rem; margin-top: 0.35rem; }
+  .panel {
+    border: 1px solid var(--line);
+    background: #fff;
+    padding: 1.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .drop {
+    display: block;            /* label is inline by default — make it fill the panel */
+    border: 1.5px dashed var(--line);
+    border-radius: 4px;
+    padding: 2.5rem 1rem;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--cool); background: #fafbfb; }
+  .drop strong { color: var(--cool); }
+  #filename { font-size: 0.85rem; color: var(--muted); margin-top: 0.75rem; min-height: 1.2em; }
+  .actions { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
+  button {
+    flex: 1;
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  button.ghost { background: transparent; color: var(--ink); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:not(:disabled):hover { opacity: 0.85; }
+  /* Signature element: the byte-size bars that show compression visually */
+  .result { margin-top: 1.5rem; display: none; }
+  .result.show { display: block; }
+  .bar-row { margin: 0.6rem 0; }
+  .bar-label { font-size: 0.75rem; color: var(--muted); display: flex; justify-content: space-between; margin-bottom: 0.2rem; }
+  .bar { height: 22px; transition: width 0.6s ease; }
+  .bar.before { background: var(--cool); }
+  .bar.after { background: var(--accent); }
+  .saving { font-size: 1.1rem; font-weight: 700; margin-top: 0.8rem; }
+  .saving.positive { color: var(--cool); }
+  .saving.negative { color: var(--accent); }
+  .dl {
+    display: inline-block; margin-top: 1rem; font-size: 0.85rem;
+    color: var(--accent); text-decoration: underline; word-break: break-all;
+  }
+  .err { color: var(--accent); font-size: 0.85rem; margin-top: 1rem; display: none; }
+  .err.show { display: block; }
+  footer { font-size: 0.72rem; color: var(--muted); margin-top: 2rem; text-align: center; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Huffman Compression Service</h1>
+    <p class="sub">Lossless file compression powered by a C++ Huffman coder, served as a stateless cloud API.</p>
+  </header>
+
+  <div class="panel">
+    <label class="drop" id="drop">
+      <div>Drop a file here, or <strong>click to choose</strong></div>
+      <input type="file" id="fileInput">
+      <div id="filename"></div>
+    </label>
+
+    <div class="actions">
+      <button id="compressBtn" disabled>Compress &rarr; .huf</button>
+      <button id="decompressBtn" class="ghost" disabled>Decompress .huf</button>
+    </div>
+
+    <div class="err" id="err"></div>
+
+    <div class="result" id="result">
+      <div class="bar-row">
+        <div class="bar-label"><span>Input</span><span id="beforeSize"></span></div>
+        <div class="bar before" id="beforeBar"></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label"><span>Output</span><span id="afterSize"></span></div>
+        <div class="bar after" id="afterBar"></div>
+      </div>
+      <div class="saving" id="saving"></div>
+      <a class="dl" id="downloadLink" href="#" target="_blank" rel="noopener">Download result</a>
+    </div>
+  </div>
+
+  <footer>hencode / hdecode &middot; FastAPI &middot; S3 &middot; App Runner</footer>
+
+<script>
+  const fileInput = document.getElementById('fileInput');
+  const drop = document.getElementById('drop');
+  const filenameEl = document.getElementById('filename');
+  const compressBtn = document.getElementById('compressBtn');
+  const decompressBtn = document.getElementById('decompressBtn');
+  const result = document.getElementById('result');
+  const err = document.getElementById('err');
+  let chosen = null;
+
+  function setFile(f) {
+    chosen = f;
+    filenameEl.textContent = f ? `${f.name} — ${f.size.toLocaleString()} bytes` : '';
+    compressBtn.disabled = decompressBtn.disabled = !f;
+    result.classList.remove('show');
+    err.classList.remove('show');
+  }
+
+  fileInput.addEventListener('change', e => setFile(e.target.files[0]));
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('over');
+    if (e.dataTransfer.files[0]) { fileInput.files = e.dataTransfer.files; setFile(e.dataTransfer.files[0]); }
+  });
+
+  async function send(endpoint, label) {
+    if (!chosen) return;
+    err.classList.remove('show');
+    compressBtn.disabled = decompressBtn.disabled = true;
+    const original = label.textContent; label.textContent = 'Working…';
+
+    const fd = new FormData();
+    fd.append('file', chosen);
+
+    try {
+      const res = await fetch(endpoint, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.detail || 'Request failed');
+      showResult(chosen.size, data);
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.add('show');
+    } finally {
+      compressBtn.disabled = decompressBtn.disabled = false;
+      label.textContent = original;
+    }
+  }
+
+  function showResult(beforeBytes, data) {
+    const afterBytes = data.output_bytes;
+    const max = Math.max(beforeBytes, afterBytes);
+    document.getElementById('beforeSize').textContent = beforeBytes.toLocaleString() + ' B';
+    document.getElementById('afterSize').textContent = afterBytes.toLocaleString() + ' B';
+    document.getElementById('beforeBar').style.width = (100 * beforeBytes / max) + '%';
+    document.getElementById('afterBar').style.width = (100 * afterBytes / max) + '%';
+
+    // Use the server's ratio (already guarded against a 0-byte input) rather
+    // than recomputing here, which would divide by zero and show "Infinity%".
+    const pct = (typeof data.ratio_pct === 'number') ? data.ratio_pct
+              : (beforeBytes ? (1 - afterBytes / beforeBytes) * 100 : 0);
+    const sEl = document.getElementById('saving');
+    if (pct >= 0) {
+      sEl.textContent = pct.toFixed(1) + '% smaller';
+      sEl.className = 'saving positive';
+    } else {
+      sEl.textContent = Math.abs(pct).toFixed(1) + '% larger (tiny inputs cost more in header)';
+      sEl.className = 'saving negative';
+    }
+    document.getElementById('downloadLink').href = data.download_url;
+    result.classList.add('show');
+  }
+
+  compressBtn.addEventListener('click', () => send('/compress', compressBtn));
+  decompressBtn.addEventListener('click', () => send('/decompress', decompressBtn));
+</script>
+</body>
+</html>
